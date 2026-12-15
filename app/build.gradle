@@ -1,0 +1,62 @@
+plugins { id 'com.android.application' }
+
+def signingDir = new File(System.getProperty("user.home"), ".android/orla")
+def secret = new File(signingDir, "password")
+def optimized = !providers.gradleProperty('reference').isPresent()
+def abi = providers.gradleProperty('abi').orNull
+def engine = 'org.mozilla.geckoview:geckoview:162.0.20261214154921'
+
+android {
+    namespace 'br.com.orla.browser'
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId 'br.com.orla.browser'
+        minSdk 26
+        targetSdk 37
+        versionCode 1
+        versionName '1.0'
+        if (optimized) {
+            androidResources { localeFilters += ['pt', 'pt-rBR', 'en'] }
+        }
+        ndk { abiFilters.addAll(abi ? [abi] : ['arm64-v8a', 'x86_64', 'armeabi-v7a']) }
+    }
+
+    signingConfigs {
+        if (secret.isFile()) {
+            orla {
+                storeFile new File(signingDir, "orla.p12")
+                storePassword secret.text.trim()
+                keyAlias 'orla'
+                keyPassword secret.text.trim()
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled optimized
+            shrinkResources optimized
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            if (secret.isFile()) signingConfig signingConfigs.orla
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+}
+configurations { geckoArchive { transitive = false } }
+dependencies {
+    implementation 'androidx.core:core:1.19.1'
+    implementation engine
+    geckoArchive engine + '@aar'
+    implementation 'androidx.profileinstaller:profileinstaller:1.4.0'
+}
+
+if (optimized) apply from: "locales.gradle"

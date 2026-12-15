@@ -1,0 +1,44 @@
+import java.util.zip.*
+
+// Android's locale filters cannot see the translation bundles inside Gecko's omni.ja.
+// Overlay only this asset, preserving the engine, fonts and web hyphenation dictionaries.
+def output = layout.buildDirectory.dir("generated/orlaAssets")
+def archive = configurations.geckoArchive
+def languages = ['pt-BR', 'pt-PT', 'en-US', 'en-GB']
+def generate = tasks.register('prepareOrlaLocales') {
+    inputs.files(archive)
+    inputs.property('languages', languages)
+    outputs.dir(output)
+    doLast {
+        File target = output.get().file("omni.ja").asFile
+        target.parentFile.mkdirs()
+        new ZipFile(archive.singleFile).withCloseable { aar ->
+            def input = aar.getInputStream(aar.getEntry('assets/omni.ja'))
+            new ZipInputStream(new BufferedInputStream(input)).withCloseable { src ->
+                new ZipOutputStream(new BufferedOutputStream(target.newOutputStream())).withCloseable { dst ->
+                    dst.setLevel(9)
+                    for (ZipEntry file = src.nextEntry; file != null; file = src.nextEntry) {
+                        String name = file.name
+                        String[] parts = name.split('/')
+                        if (parts.length > 2 && (parts[0] == 'localization' ||
+                                (parts[0] == 'chrome' && parts[2] == 'locale')) &&
+                                !languages.contains(parts[1])) continue
+                        def entry = new ZipEntry(name)
+                        entry.time = file.time
+                        dst.putNextEntry(entry)
+                        if (name == 'chrome/chrome.manifest') {
+                            def lines = new String(src.readAllBytes(), 'UTF-8').readLines()
+                            def kept = lines.findAll { !it.startsWith('locale ') || languages.contains(it.tokenize()[2]) }
+                            dst.write((kept.join('\n') + '\n').getBytes('UTF-8'))
+                        } else {
+                            src.transferTo(dst)
+                        }
+                        dst.closeEntry()
+                    }
+                }
+            }
+        }
+    }
+}
+android.sourceSets.release.assets.srcDir(output.get().asFile)
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach { dependsOn generate }

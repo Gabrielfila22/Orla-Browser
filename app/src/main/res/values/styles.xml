@@ -1,0 +1,15 @@
+<resources>
+    <style name="Orla" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#006958</item>
+        <item name="android:windowBackground">#FAFBFA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="OrlaDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#78E5C7</item>
+        <item name="android:windowBackground">#151C1D</item>
+    </style>
+    <color name="ocean">#006452</color>
+</resources>
