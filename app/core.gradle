@@ -1,0 +1,40 @@
+// GeckoView Gradle adapter. Build only the ABIs that will actually ship.
+def core = rootProject.file('orla-core')
+def nativeOutput = layout.buildDirectory.dir('generated/orlaJni')
+def targets = [
+    'arm64-v8a': ['aarch64-linux-android','aarch64-linux-android26'],
+    'armeabi-v7a': ['armv7-linux-androideabi','armv7a-linux-androideabi26'],
+    'x86_64': ['x86_64-linux-android','x86_64-linux-android26']
+]
+def requested = providers.gradleProperty('abi').orNull
+def abis = requested ? [requested] : targets.keySet().toList()
+def host = System.getProperty('os.name').toLowerCase()
+def tag = host.contains('windows') ? 'windows-x86_64' : host.contains('mac') ? 'darwin-x86_64' : 'linux-x86_64'
+def ndk = new File(androidComponents.sdkComponents.sdkDirectory.get().asFile,'ndk/' + android.ndkVersion)
+def clang = new File(ndk, "toolchains/llvm/prebuilt/${tag}/bin/" + (tag.startsWith('windows') ? 'clang.exe' : 'clang'))
+def execOps = project.services.get(org.gradle.process.ExecOperations)
+def tasksByAbi = abis.collect { abi ->
+    if (!targets.containsKey(abi)) throw new GradleException("ABI não suportada: $abi")
+    def (triple, target) = targets[abi]
+    def dest = nativeOutput.get().dir(abi).asFile
+    tasks.register('rustOrla' + abi.replaceAll('[^a-zA-Z0-9]', '')) {
+        inputs.files(fileTree(core) { include 'src/**/*.rs', 'Cargo.toml', 'Cargo.lock' })
+        inputs.property('ndkVersion', android.ndkVersion)
+        outputs.file(new File(dest,'liborla_core.so'))
+        doLast {
+            if (!clang.exists()) throw new GradleException("Instale o NDK em $ndk")
+            execOps.exec {
+                workingDir core
+                commandLine 'cargo', 'rustc', '--locked', '--offline', '--release', '--target', triple,
+                    '--target-dir', new File(core,'target').absolutePath,
+                    '--lib','--', '-C', "linker=${clang.absolutePath}", '-C', "link-arg=--target=${target}",
+                    '-C', 'link-arg=-Wl,-z,max-page-size=16384'
+            }
+            dest.mkdirs()
+            java.nio.file.Files.copy(new File(core,"target/$triple/release/liborla_core.so").toPath(),
+                new File(dest, 'liborla_core.so').toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+android.sourceSets.main.jniLibs.srcDir(nativeOutput.get().asFile)
+tasks.named('preBuild').configure { dependsOn tasksByAbi }

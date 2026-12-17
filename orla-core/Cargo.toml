@@ -1,0 +1,21 @@
+[package]
+name = "orla-core"
+version = "1.1.0"
+edition = "2024"
+publish = false
+
+[features]
+host-fuzz = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+panic = "abort"
+strip = "symbols"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

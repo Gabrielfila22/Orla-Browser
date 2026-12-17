@@ -40,6 +40,10 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
     private GeckoSession selected;
     private boolean tracking;
     private Callback pendingPermission;
+    private GeckoSession permissionSession;
+    private String permissionOrigin;
+    private String[] permissionNames;
+    private final java.util.Map<GeckoSession,File> privateUploads = new java.util.WeakHashMap<>();
     private Consumer<Intent> pendingFile;
     private InputStream pendingDownload;
 
@@ -51,13 +55,27 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
             if (dirs == null) return;
             long expired = System.currentTimeMillis() - 86_400_000L;
             for (File dir : dirs) {
-                if (dir.lastModified() >= expired) continue;
-                File[] files = dir.listFiles();
-                if (files != null) for (File file : files) file.delete();
-                dir.delete();
+                if (dir.lastModified() >= expired && !dir.getName().startsWith("private-")) continue;
+                removeUploadDir(dir);
             }
         });
     }
+
+    private static void removeUploadDir(File dir) {
+        File[] files=dir.listFiles();
+        if(files!=null) for(File file:files) {
+            if(file.isDirectory()) removeUploadDir(file);
+            else file.delete();
+        }
+        dir.delete();
+    }
+
+    void forget(GeckoSession session) {
+        File directory=privateUploads.remove(session);
+        if(directory!=null) IO.execute(()->removeUploadDir(directory));
+    }
+
+    boolean busy() { return pendingFile!=null || pendingPermission!=null || pendingDownload!=null; }
 
     void bind(GeckoSession session) {
         session.setPromptDelegate(this);
@@ -146,11 +164,11 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
 
     private static String origin(String value) {
         if (value == null) return null;
-        Uri uri = Uri.parse(value);
-        String host = uri.getHost();
-        if (host == null || host.isEmpty() || !"https".equals(uri.getScheme())) return null;
-        int port = uri.getPort();
-        return "https://" + host + (port < 0 || port == 443 ? "" : ":" + port);
+        String site=OrlaCore.origin(value);
+        return site!=null && site.startsWith("https://") ? site : null;
+    }
+    private boolean allowed(GeckoSession session, String site, int kind) {
+        return visible(session) && ((MainActivity)activity).privacy.prompt(session,site,kind);
     }
 
     @Override public GeckoResult<PromptResponse> onAuthPrompt(GeckoSession session, AuthPrompt p) {
@@ -165,6 +183,7 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
         user.setHint("Usuário");
         user.setText(options.username);
         EditText password = new EditText(activity);
+        password.setSaveEnabled(false);
         password.setSingleLine();
         password.setHint("Senha");
         password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -174,7 +193,9 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
         fields.addView(password);
         return ask(session, p, dialog("Entrar em " + site).setView(fields)
                 .setNegativeButton("Cancelar", null), "Entrar", () -> {
+            if (!site.equals(origin(((MainActivity)activity).current.url))) return p.dismiss();
             String pass = password.getText().toString();
+            password.getText().clear();
             return onlyPassword ? p.confirm(pass) : p.confirm(user.getText().toString(), pass);
         });
     }
@@ -224,13 +245,16 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
             default -> null;
         };
         if (request == null) return GeckoResult.fromValue(ContentPermission.VALUE_PROMPT);
-        if (site == null || !visible(session)) {
-            return GeckoResult.fromValue(ContentPermission.VALUE_DENY);
+        int kind = p.permission==PERMISSION_GEOLOCATION ? OrlaCore.LOCATION :
+                p.permission==PERMISSION_PERSISTENT_STORAGE ? OrlaCore.STORAGE : OrlaCore.DRM;
+        if (!allowed(session,site,kind)) {
+            // Refuse this request without saving a permanent denial in the engine.
+            return GeckoResult.fromValue(ContentPermission.VALUE_PROMPT);
         }
         GeckoResult<Integer> result = new GeckoResult<>();
         dialog("Permissão do site").setMessage(site + " quer " + request + ".")
-                .setPositiveButton("Permitir", (d, i) -> result.complete(visible(session)
-                        ? ContentPermission.VALUE_ALLOW : ContentPermission.VALUE_DENY))
+                .setPositiveButton("Permitir", (d, i) -> result.complete(allowed(session,site,kind)
+                        ? ContentPermission.VALUE_ALLOW : ContentPermission.VALUE_PROMPT))
                 .setNegativeButton("Negar", (d, i) -> result.complete(ContentPermission.VALUE_DENY))
                 .setOnCancelListener(d -> result.complete(ContentPermission.VALUE_PROMPT)).show();
         p.notifyShown();
@@ -240,7 +264,8 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
     @Override public void onMediaPermissionRequest(GeckoSession session, String uri,
             MediaSource[] videos, MediaSource[] audios, MediaCallback callback) {
         String site = origin(uri);
-        if (!visible(session) || site == null || (videos == null && audios == null)
+        int kind=(videos!=null ? OrlaCore.CAMERA : 0) | (audios!=null ? OrlaCore.MIC : 0);
+        if (!allowed(session,site,kind) || (videos == null && audios == null)
                 || (videos != null && (videos.length == 0 || videos[0].source != MediaSource.SOURCE_CAMERA))
                 || (audios != null && (audios.length == 0 || audios[0].source != MediaSource.SOURCE_MICROPHONE))) {
             callback.reject();
@@ -249,19 +274,40 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
         String what = videos == null ? "o microfone" : audios == null ? "a câmera" : "a câmera e o microfone";
         dialog("Permissão do site").setMessage(site + " quer usar " + what + ".")
                 .setPositiveButton("Permitir", (d, i) -> {
-                    if (!visible(session)) callback.reject();
+                    if (!allowed(session,site,kind)) callback.reject();
                     else callback.grant(videos == null ? null : videos[0], audios == null ? null : audios[0]);
                 })
                 .setNegativeButton("Negar", (d, i) -> callback.reject())
                 .setOnCancelListener(d -> callback.reject()).show();
     }
 
+    static int permissionMask(String[] names) {
+        if (names==null) return 0;
+        int mask=0;
+        for (String name:names) {
+            if (name==null) return 0;
+            switch (name) {
+                case android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                     android.Manifest.permission.ACCESS_FINE_LOCATION -> mask |= OrlaCore.LOCATION;
+                case android.Manifest.permission.CAMERA -> mask |= OrlaCore.CAMERA;
+                case android.Manifest.permission.RECORD_AUDIO -> mask |= OrlaCore.MIC;
+                default -> { return 0; }
+            }
+        }
+        return mask;
+    }
+
     @Override public void onAndroidPermissionsRequest(GeckoSession session, String[] permissions, Callback cb) {
-        if (pendingPermission != null || !visible(session) || permissions == null || permissions.length == 0) {
+        MainActivity.Tab tab=((MainActivity)activity).current;
+        String site=tab==null ? null : origin(tab.url);
+        if (pendingPermission != null || !allowed(session,site,permissionMask(permissions))) {
             cb.reject();
             return;
         }
         pendingPermission = cb;
+        permissionSession=session;
+        permissionOrigin=site;
+        permissionNames=permissions.clone();
         activity.requestPermissions(permissions, PERMISSION);
     }
 
@@ -269,7 +315,12 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
         if (code != PERMISSION || pendingPermission == null) return;
         Callback cb = pendingPermission;
         pendingPermission = null;
-        boolean granted = results.length > 0 && results.length == permissions.length;
+        boolean granted = results.length > 0 && results.length == permissions.length &&
+                java.util.Arrays.equals(permissionNames,permissions) &&
+                allowed(permissionSession,permissionOrigin,permissionMask(permissions));
+        permissionSession=null;
+        permissionOrigin=null;
+        permissionNames=null;
         for (int result : results) granted &= result == PackageManager.PERMISSION_GRANTED;
         if (granted) cb.grant();
         else cb.reject();
@@ -294,13 +345,16 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
                 result.complete(p.dismiss());
                 return;
             }
+            File destination=session.getSettings().getUsePrivateMode()
+                    ? privateUploads.computeIfAbsent(session,k->new File(uploads,"private-"+UUID.randomUUID()))
+                    : uploads;
             IO.execute(() -> {
                 List<Uri> files = new ArrayList<>();
                 try {
                     ClipData clip = data.getClipData();
-                    if (clip == null) files.add(stage(data.getData()));
+                    if (clip == null) files.add(stage(data.getData(),destination));
                     else for (int i = 0; i < clip.getItemCount(); i++) {
-                        files.add(stage(clip.getItemAt(i).getUri()));
+                        files.add(stage(clip.getItemAt(i).getUri(),destination));
                         if (p.type == FilePrompt.Type.SINGLE) break;
                     }
                 } catch (IOException | RuntimeException e) {
@@ -308,6 +362,8 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
                     toast("Não foi possível ler o arquivo.");
                 }
                 activity.runOnUiThread(() -> {
+                    if (destination!=uploads && !privateUploads.containsKey(session))
+                        IO.execute(()->removeUploadDir(destination));
                     if (!p.isComplete()) result.complete(files.isEmpty() || !visible(session)
                             ? p.dismiss() : p.confirm(activity, files.toArray(new Uri[0])));
                 });
@@ -323,14 +379,14 @@ final class WebPrompts implements GeckoSession.PromptDelegate, GeckoSession.Perm
     }
 
     // GeckoView's file prompt needs a local path, including for cloud documents.
-    private Uri stage(Uri uri) throws IOException {
+    private Uri stage(Uri uri, File destination) throws IOException {
         if (uri == null || !"content".equals(uri.getScheme())) throw new IOException();
         String name = "arquivo";
         try (Cursor c = activity.getContentResolver().query(uri,
                 new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst() && !c.isNull(0)) name = safeName(c.getString(0));
         }
-        File dir = new File(uploads, UUID.randomUUID().toString());
+        File dir = new File(destination, UUID.randomUUID().toString());
         if (!dir.mkdirs()) throw new IOException();
         File file = new File(dir, name);
         try (InputStream in = activity.getContentResolver().openInputStream(uri);

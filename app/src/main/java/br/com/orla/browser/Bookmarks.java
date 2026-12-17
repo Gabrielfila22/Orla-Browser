@@ -3,9 +3,7 @@ package br.com.orla.browser;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ContentResolver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.widget.Toast;
 
@@ -19,8 +17,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -35,16 +36,25 @@ final class Bookmarks {
     private static final Executor IO = Executors.newSingleThreadExecutor();
 
     private final Activity activity;
-    private final SharedPreferences prefs;
+    private final SecureStore store;
     private final Runnable onChange;
     private final Consumer<String> openUrl;
     private boolean busy;
+    private volatile Set<String> visible = Collections.emptySet();
+    private volatile String linked;
 
     Bookmarks(Activity activity, Runnable onChange, Consumer<String> openUrl) {
         this.activity = activity;
         this.onChange = onChange;
         this.openUrl = openUrl;
-        prefs = activity.getSharedPreferences("bookmarks", Context.MODE_PRIVATE);
+        store = new SecureStore(activity, "bookmarks");
+        IO.execute(() -> {
+            try {
+                index(local());
+            } catch (IOException | JSONException e) {
+                message("Falha ao abrir os favoritos protegidos. Dados locais preservados.");
+            }
+        });
     }
 
     private static boolean valid(String url) {
@@ -57,14 +67,7 @@ final class Bookmarks {
     }
 
     boolean contains(String url) {
-        if (!valid(url)) return false;
-        String raw = prefs.getString(url, null);
-        if (raw == null) return false;
-        try {
-            return !new JSONObject(raw).getBoolean("deleted");
-        } catch (JSONException e) {
-            return false;
-        }
+        return valid(url) && visible.contains(url);
     }
 
     void toggle(String url, String title) {
@@ -72,33 +75,44 @@ final class Bookmarks {
             message("Abra um site para adicioná-lo aos favoritos.");
             return;
         }
+        IO.execute(() -> toggleLocal(url, title));
+    }
+
+    private void toggleLocal(String url, String title) {
         try {
-            JSONObject old = new JSONObject(prefs.getString(url, "{}"));
+            Map<String, JSONObject> items = local();
+            JSONObject old = items.getOrDefault(url, new JSONObject());
             boolean remove = !old.optBoolean("deleted", true);
             String label = title == null ? "" : title.trim();
             long time = Math.max(System.currentTimeMillis(), old.optLong("modified") + 1);
             // Keep a deletion marker so a second device cannot restore a removed bookmark.
             JSONObject item = new JSONObject().put("url", url).put("modified", time)
                     .put("deleted", remove).put("title", remove ? "" : label.substring(0, Math.min(512, label.length())));
-            prefs.edit().putString(url, item.toString()).apply();
-            onChange.run();
+            items.put(url, item);
+            persist(items, linked);
             message(remove ? "Favorito removido" : "Favorito adicionado");
-        } catch (JSONException e) {
+        } catch (IOException | JSONException e) {
             message("Não foi possível salvar o favorito.");
         }
     }
 
     void show() {
-        ArrayList<JSONObject> items = new ArrayList<>();
-        try {
-            for (JSONObject item : local().values()) {
-                if (!item.getBoolean("deleted")) items.add(item);
+        IO.execute(() -> {
+            ArrayList<JSONObject> items = new ArrayList<>();
+            try {
+                for (JSONObject item : local().values()) {
+                    if (!item.getBoolean("deleted")) items.add(item);
+                }
+                items.sort((a, b) -> Long.compare(b.optLong("modified"), a.optLong("modified")));
+                activity.runOnUiThread(() -> showList(items));
+            } catch (IOException | JSONException e) {
+                message("Não foi possível ler os favoritos protegidos.");
             }
-        } catch (JSONException e) {
-            message("Não foi possível ler os favoritos.");
-            return;
-        }
-        items.sort((a, b) -> Long.compare(b.optLong("modified"), a.optLong("modified")));
+        });
+    }
+
+    private void showList(ArrayList<JSONObject> items) {
+        if (activity.isDestroyed() || activity.isFinishing()) return;
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
                 .setTitle("Favoritos")
                 .setNegativeButton("Fechar", null)
@@ -123,7 +137,6 @@ final class Bookmarks {
             message("Sincronização em andamento.");
             return;
         }
-        String linked = prefs.getString(FILE, null);
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
                 .setTitle("Sincronizar favoritos")
                 .setNegativeButton("Cancelar", null);
@@ -137,14 +150,22 @@ final class Bookmarks {
             Uri uri = Uri.parse(linked);
             dialog.setMessage("O Orla vai combinar os favoritos deste dispositivo e do arquivo vinculado. "
                     + "Para cada endereço, vale a alteração mais recente, inclusive a exclusão.")
-                    .setNeutralButton("Desvincular", (d, i) -> {
-                        prefs.edit().remove(FILE).apply();
-                        release(uri);
-                        message("Arquivo desvinculado. Favoritos mantidos.");
-                    })
+                    .setNeutralButton("Desvincular", (d, i) -> IO.execute(() -> unlink(uri)))
                     .setPositiveButton("Sincronizar agora", (d, i) -> sync(uri, false));
         }
         dialog.show();
+    }
+
+    private void unlink(Uri uri) {
+        try {
+            Map<String, JSONObject> items = local();
+            if (!uri.toString().equals(linked)) return;
+            persist(items, null);
+            release(uri);
+            message("Arquivo desvinculado. Favoritos mantidos.");
+        } catch (IOException | JSONException e) {
+            message("Não foi possível desvincular o arquivo.");
+        }
     }
 
     private void pick(int code) {
@@ -183,14 +204,36 @@ final class Bookmarks {
         }
     }
 
-    private Map<String, JSONObject> local() throws JSONException {
+    // Reads and writes share IO's single queue, including changes made during sync.
+    private Map<String, JSONObject> local() throws IOException, JSONException {
+        JSONObject snapshot = store.read();
+        linked = snapshot.has(FILE) ? snapshot.getString(FILE) : null;
+        JSONArray rows = snapshot.getJSONArray("bookmarks");
         Map<String, JSONObject> items = new HashMap<>();
-        for (Map.Entry<String, ?> entry : prefs.getAll().entrySet()) {
-            if (!FILE.equals(entry.getKey())) {
-                items.put(entry.getKey(), new JSONObject((String) entry.getValue()));
-            }
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            String url = row.getString("url");
+            if (!valid(url)) throw new JSONException("Invalid bookmark");
+            items.put(url, row);
         }
         return items;
+    }
+
+    private void index(Map<String, JSONObject> items) throws JSONException {
+        Set<String> active = new HashSet<>();
+        for (Map.Entry<String, JSONObject> entry : items.entrySet()) {
+            if (!entry.getValue().getBoolean("deleted")) active.add(entry.getKey());
+        }
+        visible = active;
+    }
+
+    private void persist(Map<String, JSONObject> items, String uri) throws IOException, JSONException {
+        store.write(new JSONObject().put("bookmarks", new JSONArray(items.values())).put(FILE, uri));
+        linked = uri;
+        index(items);
+        activity.runOnUiThread(() -> {
+            if (!activity.isDestroyed() && !activity.isFinishing()) onChange.run();
+        });
     }
 
     private static void merge(Map<String, JSONObject> items, JSONObject item) throws JSONException {
@@ -250,35 +293,20 @@ final class Bookmarks {
                     if (output == null) throw new IOException();
                     output.write(bytes);
                 }
+                persist(items, uri.toString());
+                message("Favoritos sincronizados");
             } catch (JSONException | IOException | RuntimeException e) {
-                if (!uri.toString().equals(prefs.getString(FILE, null))) release(uri);
-                activity.runOnUiThread(() -> {
-                    busy = false;
-                    message(e instanceof JSONException ? "Escolha um arquivo de favoritos do Orla de até 4 MB."
-                            : "Falha ao acessar o arquivo. Confira a conexão e as permissões.");
-                });
-                return;
+                if (!uri.toString().equals(linked)) release(uri);
+                message(e instanceof JSONException ? "Escolha um arquivo de favoritos do Orla de até 4 MB."
+                        : "Falha ao sincronizar. Confira o acesso ao arquivo e ao armazenamento local.");
+            } finally {
+                activity.runOnUiThread(() -> busy = false);
             }
-            activity.runOnUiThread(() -> {
-                busy = false;
-                try {
-                    // Preserve edits made while the provider was uploading the file.
-                    for (JSONObject item : local().values()) merge(items, item);
-                    SharedPreferences.Editor editor = prefs.edit().putString(FILE, uri.toString());
-                    for (Map.Entry<String, JSONObject> entry : items.entrySet()) {
-                        editor.putString(entry.getKey(), entry.getValue().toString());
-                    }
-                    editor.apply();
-                    if (!activity.isDestroyed() && !activity.isFinishing()) onChange.run();
-                    message("Favoritos sincronizados");
-                } catch (JSONException e) {
-                    message("Falha ao combinar os favoritos locais.");
-                }
-            });
         });
     }
 
     private void message(String text) {
-        Toast.makeText(activity.getApplicationContext(), text, Toast.LENGTH_SHORT).show();
+        activity.runOnUiThread(() ->
+                Toast.makeText(activity.getApplicationContext(), text, Toast.LENGTH_SHORT).show());
     }
 }

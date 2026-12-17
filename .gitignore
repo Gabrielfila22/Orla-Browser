@@ -13,3 +13,6 @@ local.properties
 *.hprof
 *.log
 NOTES.md
+orla-core/target/
+__pycache__/
+*.pyc

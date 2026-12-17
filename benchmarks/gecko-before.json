@@ -1,0 +1,118 @@
+{
+  "engine": "gecko",
+  "variant": "before",
+  "apk_sha256": "a566587e2e9f78405938459e5eec1f87f3da4819bb33c7a8f4bd3115fac3d65f",
+  "apk_bytes": 96473003,
+  "page_sha256": "ff52d8c19ef6f763ffa3dbc1f16cf2409c90e9506fb20d2cedb4101ffc7e000d",
+  "android_api": "37",
+  "abi": "x86_64",
+  "mem_total_kib": 4006176,
+  "cores": 4,
+  "emulated_battery": true,
+  "battery_before": {
+    "AC powered": "true",
+    "USB powered": "false",
+    "Wireless powered": "false",
+    "Charge counter": "10000",
+    "status": "2",
+    "level": "100",
+    "scale": "100",
+    "voltage": "5000"
+  },
+  "cold_ms": [
+    1381,
+    1498,
+    1481,
+    1705,
+    1434
+  ],
+  "home_pss_kib": 150839,
+  "home_processes": 2,
+  "pages": [
+    {
+      "load_ms": 121,
+      "dom_ms": 102,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 3665
+    },
+    {
+      "load_ms": 111,
+      "dom_ms": 94,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 645
+    },
+    {
+      "load_ms": 109,
+      "dom_ms": 89,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 556
+    },
+    {
+      "load_ms": 157,
+      "dom_ms": 131,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 586
+    },
+    {
+      "load_ms": 130,
+      "dom_ms": 112,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 397
+    }
+  ],
+  "last_page_at_s": 7.7,
+  "cpu_pct_one_core": [
+    113.0,
+    104.0,
+    99.0,
+    102.0,
+    141.0,
+    162.0,
+    136.0,
+    133.0,
+    13.0,
+    0.0,
+    4.0,
+    0.0,
+    7.0,
+    2.0,
+    1.0
+  ],
+  "process_counts": [
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6,
+    6
+  ],
+  "tabs_pss_kib": 357615,
+  "tabs_processes": 6,
+  "battery_after": {
+    "AC powered": "true",
+    "USB powered": "false",
+    "Wireless powered": "false",
+    "Charge counter": "10000",
+    "status": "2",
+    "level": "100",
+    "scale": "100",
+    "voltage": "5000"
+  },
+  "median_cold_ms": 1481,
+  "median_load_ms": 121,
+  "mean_cpu_pct_one_core": 67.8
+}

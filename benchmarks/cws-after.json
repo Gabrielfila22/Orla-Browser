@@ -1,0 +1,118 @@
+{
+  "engine": "cws",
+  "variant": "after",
+  "apk_sha256": "b7a1400511f68bc95cad688224f791951f69d8dd7965cad717a8cc401c701260",
+  "apk_bytes": 360193565,
+  "page_sha256": "ff52d8c19ef6f763ffa3dbc1f16cf2409c90e9506fb20d2cedb4101ffc7e000d",
+  "android_api": "37",
+  "abi": "x86_64",
+  "mem_total_kib": 4006176,
+  "cores": 4,
+  "emulated_battery": true,
+  "battery_before": {
+    "AC powered": "true",
+    "USB powered": "false",
+    "Wireless powered": "false",
+    "Charge counter": "10000",
+    "status": "2",
+    "level": "100",
+    "scale": "100",
+    "voltage": "5000"
+  },
+  "cold_ms": [
+    2904,
+    2855,
+    2771,
+    2975,
+    3030
+  ],
+  "home_pss_kib": 301815,
+  "home_processes": 6,
+  "pages": [
+    {
+      "load_ms": 165.70000000001164,
+      "dom_ms": 162.10000000003492,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 409
+    },
+    {
+      "load_ms": 162.70000000001164,
+      "dom_ms": 158.79999999998836,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 407
+    },
+    {
+      "load_ms": 218,
+      "dom_ms": 215.79999999998836,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 454
+    },
+    {
+      "load_ms": 162.10000000003492,
+      "dom_ms": 159.20000000001164,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 418
+    },
+    {
+      "load_ms": 199.89999999996508,
+      "dom_ms": 197.70000000001164,
+      "viewport": 980,
+      "count": 240,
+      "intent_to_report_ms": 497
+    }
+  ],
+  "last_page_at_s": 7.8,
+  "cpu_pct_one_core": [
+    206.0,
+    192.0,
+    185.0,
+    208.0,
+    189.0,
+    197.0,
+    180.0,
+    184.0,
+    211.0,
+    209.0,
+    208.0,
+    203.0,
+    207.0,
+    207.0,
+    204.0
+  ],
+  "process_counts": [
+    7,
+    7,
+    8,
+    9,
+    9,
+    10,
+    11,
+    11,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12,
+    12
+  ],
+  "tabs_pss_kib": 378249,
+  "tabs_processes": 12,
+  "battery_after": {
+    "AC powered": "true",
+    "USB powered": "false",
+    "Wireless powered": "false",
+    "Charge counter": "10000",
+    "status": "2",
+    "level": "100",
+    "scale": "100",
+    "voltage": "5000"
+  },
+  "median_cold_ms": 2904,
+  "median_load_ms": 165.70000000001164,
+  "mean_cpu_pct_one_core": 199.3
+}

@@ -19,6 +19,7 @@ import static br.com.orla.browser.Glyph.*;
 
 final class Toolbar {
     private final MainActivity a;
+    private final Bitmap fox;
     private final int fg, muted, surface, rail, field, accent, tint, page;
     final LinearLayout header, root, strip;
     private final HorizontalScrollView scroll;
@@ -31,6 +32,13 @@ final class Toolbar {
 
     Toolbar(MainActivity a) {
         this.a = a;
+        // Share one bitmap across all tabs, sampled for its largest on-screen use.
+        BitmapFactory.Options image = new BitmapFactory.Options();
+        image.inJustDecodeBounds=true;
+        BitmapFactory.decodeResource(a.getResources(),R.drawable.fox,image);
+        image.inJustDecodeBounds=false;
+        image.inSampleSize=Math.max(1,Integer.highestOneBit(image.outWidth/Math.max(1,dp(56))));
+        fox=BitmapFactory.decodeResource(a.getResources(),R.drawable.fox,image);
         boolean dark = a.dark;
         fg = dark ? 0xffedf4f3 : 0xff1c2928;
         muted = dark ? 0xffa9bbb9 : 0xff51645f;
@@ -64,7 +72,7 @@ final class Toolbar {
         strip = box(false);
         scroll.addView(strip,WRAP_CONTENT,MATCH_PARENT);
         row.addView(scroll,new LinearLayout.LayoutParams(0,MATCH_PARENT,1));
-        row.addView(button(PLUS,"Nova aba",() -> a.newTab(""),42));
+        row.addView(button(PLUS,"Nova aba",() -> a.newTab("",a.current.incognito),42));
         row.addView(button(ADDON,"Extensões",a::extensions,42));
 
         LinearLayout nav = box(false);
@@ -94,7 +102,10 @@ final class Toolbar {
         address.setTextDirection(TEXT_DIRECTION_LTR);
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
                 | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        address.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO);
+        address.setSaveEnabled(false);
         address.setSelectAllOnFocus(true);
         address.setOnFocusChangeListener((v, focused) -> {
             input = focused;
@@ -198,9 +209,8 @@ final class Toolbar {
         screen.addView(wrap,MATCH_PARENT,WRAP_CONTENT);
         LinearLayout word = box(false);
         ImageView brand = new ImageView(a);
-        brand.setImageResource(R.drawable.orla);
+        brand.setImageBitmap(fox);
         brand.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        brand.setBackground(pill(0xff006452,19));
         word.addView(brand,dp(56),dp(56));
         TextView logo = text("Orla",46,fg);
         logo.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
@@ -258,8 +268,8 @@ final class Toolbar {
             item.setOnClickListener(v -> a.select(t));
             item.setForeground(touch());
             ImageView mark = new ImageView(a);
-            mark.setImageResource(R.drawable.orla);
-            mark.setBackground(pill(selected ? 0xff006452 : 0xff68847c,6));
+            mark.setImageBitmap(fox);
+            mark.setAlpha(selected ? 1f : 0.75f);
             item.addView(mark,dp(20),dp(20));
             t.label = text(t.caption(),14,selected ? fg : muted);
             t.label.setPadding(dp(8),0,0,0);
@@ -366,9 +376,11 @@ final class Toolbar {
         window.setElevation(dp(12));
         window.setOutsideTouchable(true);
         entry(window,list,PLUS,"Nova aba",() -> a.newTab(""));
+        entry(window,list,LOCK,"Nova aba anônima",() -> a.newTab("",true));
         if (MainActivity.site(t.url)) {
-            entry(window,list,STAR,a.bookmarks.contains(t.url) ? "Remover dos favoritos" : "Adicionar aos favoritos",
+            if (!t.incognito) entry(window,list,STAR,a.bookmarks.contains(t.url) ? "Remover dos favoritos" : "Adicionar aos favoritos",
                     () -> a.bookmarks.toggle(t.url,t.caption()));
+            entry(window,list,SLIDERS,"Permissões do site",a.privacy::permissions);
             entry(window,list,SHARE,"Compartilhar",() -> a.startActivity(Intent.createChooser(
                     new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,t.url),null)));
         }
@@ -377,7 +389,8 @@ final class Toolbar {
         if (t.session != null) entry(window,list,SEARCH,"Localizar na página",this::find);
         entry(window,list,DESKTOP,"Modo desktop  " + (t.desktop ? "✓" : ""),a::toggleDesktop);
         entry(window,list,MOON,"Tema",this::theme);
-        entry(window,list,CODE,"DevTools" + (a.prefs.getBoolean("debug",false) ? "  ✓" : ""),this::debug);
+        entry(window,list,LOCK,"DNS seguro",a.privacy::dns);
+        if (BuildConfig.DEBUG) entry(window,list,CODE,"DevTools" + (a.prefs.getBoolean("debug",false) ? "  ✓" : ""),this::debug);
         window.showAsDropDown(header,-dp(6),-dp(12),Gravity.END);
     }
 }

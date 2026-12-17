@@ -1,6 +1,5 @@
 package br.com.orla.browser;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.net.Uri;
 import android.text.InputType;
@@ -11,6 +10,7 @@ import org.mozilla.geckoview.AllowOrDeny;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoSession;
+import org.mozilla.geckoview.GeckoSessionSettings;
 import org.mozilla.geckoview.GeckoView;
 import org.mozilla.geckoview.WebExtension;
 import org.mozilla.geckoview.WebExtensionController;
@@ -32,7 +32,7 @@ final class Addons implements WebExtensionController.PromptDelegate,
             {"Bitwarden", "bitwarden-password-manager", "{446900e4-71c2-419f-a6a7-df9c091e268b}"}
     };
 
-    private final Activity activity;
+    private final MainActivity activity;
     private final GeckoRuntime runtime;
     private final WebExtensionController controller;
     private final Supplier<GeckoSession> current, newTab;
@@ -42,7 +42,7 @@ final class Addons implements WebExtensionController.PromptDelegate,
     private final Map<GeckoSession, Map<String, WebExtension.Action>> overrides = new WeakHashMap<>();
     private AlertDialog popup;
 
-    Addons(Activity activity, GeckoRuntime runtime, Supplier<GeckoSession> current,
+    Addons(MainActivity activity, GeckoRuntime runtime, Supplier<GeckoSession> current,
            Supplier<GeckoSession> newTab, Consumer<GeckoSession> closeTab) {
         this.activity = activity;
         this.runtime = runtime;
@@ -56,6 +56,16 @@ final class Addons implements WebExtensionController.PromptDelegate,
 
     private boolean available() {
         return !activity.isDestroyed() && !activity.isFinishing();
+    }
+
+    private boolean canAccessTab(WebExtension ext) {
+        MainActivity.Tab tab=activity.current;
+        return available() && tab!=null && (!tab.incognito ||
+                (ext.metaData!=null && ext.metaData.allowedInPrivateBrowsing));
+    }
+
+    void dismissPopup() {
+        if (popup!=null) popup.dismiss();
     }
 
     private void notifyUser(String text) {
@@ -175,14 +185,14 @@ final class Addons implements WebExtensionController.PromptDelegate,
 
     private void manage(WebExtension ext) {
         Map<String, Runnable> items = new LinkedHashMap<>();
-        if (ext.metaData.enabled) {
+        if (ext.metaData.enabled && canAccessTab(ext)) {
             WebExtension.Action action = actionFor("browser:" + ext.id);
             if (action != null && !Boolean.FALSE.equals(action.enabled)) {
-                items.put("Abrir extensão", action::click);
+                items.put("Abrir extensão", () -> { if (canAccessTab(ext)) action.click(); });
             }
             WebExtension.Action page = actionFor("page:" + ext.id);
             if (page != null && Boolean.TRUE.equals(page.enabled)) {
-                items.put("Ação da página", page::click);
+                items.put("Ação da página", () -> { if (canAccessTab(ext)) page.click(); });
             }
             if (ext.metaData.optionsPageUrl != null && !ext.metaData.optionsPageUrl.isEmpty()) {
                 items.put("Configurações", () -> onOpenOptionsPage(ext));
@@ -269,9 +279,10 @@ final class Addons implements WebExtensionController.PromptDelegate,
     }
 
     @Override public GeckoResult<GeckoSession> onOpenPopup(WebExtension ext, WebExtension.Action action) {
-        if (!available()) return null;
+        if (!canAccessTab(ext)) return null;
         if (popup != null) popup.dismiss();
-        GeckoSession session = new GeckoSession();
+        MainActivity.Tab owner=activity.current;
+        GeckoSession session = new GeckoSession(owner.popupSettings());
         GeckoView view = new GeckoView(activity);
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(name(ext)).setView(view)
                 .setNegativeButton("Fechar", null).create();
@@ -281,6 +292,7 @@ final class Addons implements WebExtensionController.PromptDelegate,
         session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override public GeckoResult<GeckoSession> onNewSession(GeckoSession source, String uri) {
                 dialog.dismiss();
+                if (owner!=activity.current || !canAccessTab(ext)) return null;
                 return GeckoResult.fromValue(newTab.get());
             }
         });
@@ -292,6 +304,7 @@ final class Addons implements WebExtensionController.PromptDelegate,
             if (session.isOpen()) session.close();
             if (popup == dialog) popup = null;
         });
+        if (owner.incognito) dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
         int height = activity.getWindow().getDecorView().getHeight();
         if (height > 0) dialog.getWindow().setLayout(-1, (int) (height * 0.90));
@@ -299,14 +312,14 @@ final class Addons implements WebExtensionController.PromptDelegate,
     }
 
     @Override public GeckoResult<GeckoSession> onNewTab(WebExtension ext, WebExtension.CreateTabDetails details) {
-        if (!available()) return null;
+        if (!canAccessTab(ext)) return null;
         if (popup != null) popup.dismiss();
         // O GeckoView abre a sessão e carrega o destino.
         return GeckoResult.fromValue(newTab.get());
     }
 
     @Override public void onOpenOptionsPage(WebExtension ext) {
-        if (!available() || ext.metaData.optionsPageUrl == null) return;
+        if (!canAccessTab(ext) || ext.metaData.optionsPageUrl == null) return;
         if (popup != null) popup.dismiss();
         GeckoSession session = newTab.get();
         if (!session.isOpen()) session.open(runtime);
